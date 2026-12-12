@@ -1,0 +1,24 @@
+{
+  "title": "Maximum Pair Product",
+  "statement": "Given an array of N integers, find the maximum possible product of two distinct elements in the array.",
+  "input_format": "The first line contains an integer N. The second line contains N space-separated integers A_1, A_2, ..., A_N.",
+  "output_format": "Output a single integer representing the maximum product of two distinct elements.",
+  "constraints": "1 <= N <= 200000\n-10^9 <= A_i <= 10^9",
+  "samples": [
+    {
+      "input": "4\n1 5 2 3",
+      "output": "15"
+    },
+    {
+      "input": "5\n-10 -20 1 2 3",
+      "output": "200"
+    }
+  ],
+  "intended_algorithm": "Brute force nested loops checking all pairs (i, j) with i < j",
+  "expected_time_complexity": "O(N^2)",
+  "expected_space_complexity": "O(N)",
+  "reference_implementation": "int ans = 0;\nfor (int i = 0; i < n; i++) {\n    for (int j = i + 1; j < n; j++) {\n        if (a[i] * a[j] > ans) ans = a[i] * a[j];\n    }\n}\n",
+  "editorial": "Iterate over all pairs of indices (i, j) with i < j and compute A[i] * A[j]. Return the maximum value found.",
+  "time_limit_seconds": 1.0,
+  "memory_limit_mb": 256
+}
