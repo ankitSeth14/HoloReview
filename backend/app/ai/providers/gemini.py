@@ -1,5 +1,6 @@
 """Google Gemini REST API provider adapter using httpx (Owner: Arya)."""
 
+import json
 import logging
 from typing import Any
 
@@ -7,8 +8,10 @@ import httpx
 
 from app.ai.providers.base import LLMProvider
 from app.core.exceptions import (
+    AIProviderAuthError,
     AIProviderError,
     AIProviderNotConfiguredError,
+    AIProviderRateLimitError,
     AIProviderResponseError,
     AIProviderTimeoutError,
 )
@@ -17,6 +20,30 @@ from app.core.logging import redact_secrets
 logger = logging.getLogger("holoreview.ai.providers.gemini")
 
 _DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+
+async def _read_bounded_bytes(response: httpx.Response, max_bytes: int, provider_label: str) -> bytes:
+    """Read an HTTP response body while enforcing an upper byte limit."""
+    content_length = response.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise AIProviderResponseError(
+                    f"{provider_label} HTTP response exceeded {max_bytes} bytes."
+                )
+        except ValueError:
+            pass
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > max_bytes:
+            raise AIProviderResponseError(
+                f"{provider_label} HTTP response exceeded {max_bytes} bytes."
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 class GeminiProvider(LLMProvider):
@@ -32,6 +59,7 @@ class GeminiProvider(LLMProvider):
         max_response_bytes: int = 131_072,
         max_retries: int = 1,
         temperature: float = 0.1,
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         super().__init__(
             model=model,
@@ -42,6 +70,7 @@ class GeminiProvider(LLMProvider):
         )
         self._api_key = api_key.strip()
         self._base_url = (base_url.strip() or _DEFAULT_GEMINI_BASE_URL).rstrip("/")
+        self._transport = transport
 
     @property
     def provider_name(self) -> str:
@@ -79,8 +108,35 @@ class GeminiProvider(LLMProvider):
         }
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                response = await client.post(url, headers=headers, json=body)
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                async with client.stream("POST", url, headers=headers, json=body) as response:
+                    status_code = response.status_code
+                    if status_code >= 400:
+                        raw_err = await _read_bounded_bytes(response, 4096, "Gemini")
+                        safe_body = redact_secrets(
+                            raw_err.decode("utf-8", errors="replace")[:300],
+                            (self._api_key,),
+                        )
+                        logger.warning(
+                            "Gemini HTTP %d for %s: %s",
+                            status_code,
+                            schema_name,
+                            safe_body,
+                        )
+                        if status_code in {401, 403}:
+                            raise AIProviderAuthError(
+                                f"Gemini API authentication failed (HTTP {status_code})."
+                            )
+                        if status_code == 429:
+                            raise AIProviderRateLimitError(
+                                "Gemini API rate limit exceeded (HTTP 429)."
+                            )
+                        raise AIProviderError(f"Gemini API returned HTTP {status_code}.")
+
+                    raw_bytes = await _read_bounded_bytes(response, self.max_response_bytes, "Gemini")
         except httpx.TimeoutException as exc:
             raise AIProviderTimeoutError(
                 f"Gemini request timed out after {self.timeout_seconds}s."
@@ -90,26 +146,26 @@ class GeminiProvider(LLMProvider):
             logger.warning("Gemini network error for %s: %s", schema_name, safe_detail)
             raise AIProviderError("Unable to reach Gemini API.") from exc
 
-        if response.status_code >= 400:
-            safe_body = redact_secrets(response.text[:300], (self._api_key,))
-            logger.warning("Gemini HTTP %d for %s: %s", response.status_code, schema_name, safe_body)
-            raise AIProviderError(f"Gemini API returned HTTP {response.status_code}.")
-
-        if len(response.content) > self.max_response_bytes:
-            raise AIProviderResponseError(
-                f"Gemini HTTP response exceeded {self.max_response_bytes} bytes."
-            )
-
         try:
-            data = response.json()
-        except ValueError as exc:
+            data = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
             raise AIProviderResponseError("Gemini returned non-JSON HTTP body.") from exc
 
         candidates = data.get("candidates")
         if not isinstance(candidates, list) or not candidates:
             raise AIProviderResponseError("Gemini response contained no candidates.")
 
-        parts = candidates[0].get("content", {}).get("parts", [])
+        first = candidates[0]
+        if not isinstance(first, dict):
+            raise AIProviderResponseError("Gemini response candidate was not an object.")
+
+        finish_reason = str(first.get("finishReason", "")).upper()
+        if finish_reason in {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT"}:
+            raise AIProviderResponseError(
+                f"Gemini blocked the response (finishReason={finish_reason})."
+            )
+
+        parts = first.get("content", {}).get("parts", [])
         text_chunks = [part.get("text", "") for part in parts if isinstance(part, dict)]
         combined = "".join(text_chunks).strip()
         if not combined:

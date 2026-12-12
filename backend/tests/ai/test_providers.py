@@ -122,3 +122,29 @@ def test_secret_redaction_scrubs_credentials() -> None:
     assert "abcDEF123456" not in scrubbed
     assert "AIzaSy123456789012345678901234" not in scrubbed
     assert "[REDACTED]" in scrubbed
+
+
+def test_validate_structured_response_rejects_nan_and_infinity() -> None:
+    with pytest.raises(AIProviderResponseError):
+        validate_structured_response(
+            '{"estimated_rating_range": "800-1000", "band": "easy", "confidence": NaN, "prerequisite_tags": [], "rationale": "x"}',
+            DifficultyCalibrationOutput,
+        )
+
+
+def test_generate_structured_checks_is_configured() -> None:
+    class _UnconfiguredProvider(_SequenceProvider):
+        @property
+        def is_configured(self) -> bool:
+            return False
+
+    provider = _UnconfiguredProvider(["{}"])
+    with pytest.raises(AIProviderNotConfiguredError):
+        asyncio.run(
+            provider.generate_structured(
+                system_prompt="sys",
+                user_prompt="user",
+                response_schema=StatementAuditOutput,
+            )
+        )
+    assert provider.calls == 0

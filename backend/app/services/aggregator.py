@@ -43,8 +43,9 @@ def _are_duplicate_findings(primary: Finding, candidate: Finding) -> bool:
     c_tokens = _tokens(candidate.title)
     if not p_tokens or not c_tokens:
         return False
-    overlap = len(p_tokens & c_tokens) / min(len(p_tokens), len(c_tokens))
-    return overlap >= 0.75
+    # Use Jaccard similarity to avoid collapsing a specific finding into a short generic title.
+    jaccard = len(p_tokens & c_tokens) / len(p_tokens | c_tokens)
+    return jaccard >= 0.65
 
 
 def _normalize_finding(finding: Finding) -> Finding:

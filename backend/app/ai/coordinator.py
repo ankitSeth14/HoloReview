@@ -64,8 +64,14 @@ def _deduplicate_edge_cases(edge_cases: list[EdgeCase]) -> list[EdgeCase]:
 class AIReviewCoordinator:
     """Coordinates bounded AI specialist passes with fault isolation and strict validation."""
 
-    def __init__(self, provider: LLMProvider | None = None) -> None:
+    def __init__(
+        self,
+        provider: LLMProvider | None = None,
+        *,
+        overall_timeout_seconds: float | None = None,
+    ) -> None:
         self._injected_provider = provider
+        self._overall_timeout_seconds = overall_timeout_seconds
 
     def _resolve_provider(self) -> LLMProvider:
         if self._injected_provider is not None:
@@ -136,7 +142,32 @@ class AIReviewCoordinator:
             specialist_statuses["editorial_reviewer"] = "skipped"
             warnings.append("Editorial reviewer skipped because no editorial was provided.")
 
-        outcomes = await asyncio.gather(*tasks)
+        timeout_budget = self._overall_timeout_seconds
+        if timeout_budget is None:
+            timeout_budget = provider.timeout_seconds * (provider.max_retries + 1) + 5.0
+
+        try:
+            outcomes = await asyncio.wait_for(
+                asyncio.gather(*tasks),
+                timeout=timeout_budget,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("AI review coordinator timed out after %.2fs", timeout_budget)
+            for name in ("statement_auditor", "difficulty_calibrator", "edge_case_analyst"):
+                specialist_statuses[name] = "failed"
+            if has_editorial:
+                specialist_statuses["editorial_reviewer"] = "failed"
+            return AIAnalysisResult(
+                status="failed",
+                findings=[],
+                difficulty=None,
+                edge_cases=[],
+                specialist_statuses=specialist_statuses,
+                warnings=[
+                    *warnings,
+                    f"AI review coordinator timed out after {timeout_budget:.1f}s.",
+                ],
+            )
 
         raw_findings: list[Finding] = []
         raw_edge_cases: list[EdgeCase] = []

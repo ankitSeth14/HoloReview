@@ -1,14 +1,18 @@
 """OpenAI & OpenAI-compatible Chat Completions provider adapter using httpx (Owner: Arya)."""
 
+import json
 import logging
 from typing import Any
 
 import httpx
 
 from app.ai.providers.base import LLMProvider
+from app.ai.providers.gemini import _read_bounded_bytes
 from app.core.exceptions import (
+    AIProviderAuthError,
     AIProviderError,
     AIProviderNotConfiguredError,
+    AIProviderRateLimitError,
     AIProviderResponseError,
     AIProviderTimeoutError,
 )
@@ -33,6 +37,7 @@ class OpenAIProvider(LLMProvider):
         max_retries: int = 1,
         temperature: float = 0.1,
         provider_label: str = "openai",
+        transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         super().__init__(
             model=model,
@@ -44,6 +49,7 @@ class OpenAIProvider(LLMProvider):
         self._api_key = api_key.strip()
         self._base_url = (base_url.strip() or _DEFAULT_OPENAI_BASE_URL).rstrip("/")
         self._provider_label = provider_label
+        self._transport = transport
 
     @property
     def provider_name(self) -> str:
@@ -82,8 +88,42 @@ class OpenAIProvider(LLMProvider):
         }
 
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                response = await client.post(url, headers=headers, json=body)
+            async with httpx.AsyncClient(
+                timeout=self.timeout_seconds,
+                transport=self._transport,
+            ) as client:
+                async with client.stream("POST", url, headers=headers, json=body) as response:
+                    status_code = response.status_code
+                    if status_code >= 400:
+                        raw_err = await _read_bounded_bytes(response, 4096, self._provider_label)
+                        safe_body = redact_secrets(
+                            raw_err.decode("utf-8", errors="replace")[:300],
+                            (self._api_key,),
+                        )
+                        logger.warning(
+                            "%s HTTP %d for %s: %s",
+                            self._provider_label,
+                            status_code,
+                            schema_name,
+                            safe_body,
+                        )
+                        if status_code in {401, 403}:
+                            raise AIProviderAuthError(
+                                f"{self._provider_label} API authentication failed (HTTP {status_code})."
+                            )
+                        if status_code == 429:
+                            raise AIProviderRateLimitError(
+                                f"{self._provider_label} API rate limit exceeded (HTTP 429)."
+                            )
+                        raise AIProviderError(
+                            f"{self._provider_label} API returned HTTP {status_code}."
+                        )
+
+                    raw_bytes = await _read_bounded_bytes(
+                        response,
+                        self.max_response_bytes,
+                        self._provider_label,
+                    )
         except httpx.TimeoutException as exc:
             raise AIProviderTimeoutError(
                 f"{self._provider_label} request timed out after {self.timeout_seconds}s."
@@ -98,25 +138,9 @@ class OpenAIProvider(LLMProvider):
             )
             raise AIProviderError(f"Unable to reach {self._provider_label} API.") from exc
 
-        if response.status_code >= 400:
-            safe_body = redact_secrets(response.text[:300], (self._api_key,))
-            logger.warning(
-                "%s HTTP %d for %s: %s",
-                self._provider_label,
-                response.status_code,
-                schema_name,
-                safe_body,
-            )
-            raise AIProviderError(f"{self._provider_label} API returned HTTP {response.status_code}.")
-
-        if len(response.content) > self.max_response_bytes:
-            raise AIProviderResponseError(
-                f"{self._provider_label} HTTP response exceeded {self.max_response_bytes} bytes."
-            )
-
         try:
-            data = response.json()
-        except ValueError as exc:
+            data = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
             raise AIProviderResponseError(
                 f"{self._provider_label} returned non-JSON HTTP body."
             ) from exc
@@ -125,7 +149,17 @@ class OpenAIProvider(LLMProvider):
         if not isinstance(choices, list) or not choices:
             raise AIProviderResponseError(f"{self._provider_label} response contained no choices.")
 
-        content = choices[0].get("message", {}).get("content", "")
+        first = choices[0]
+        if not isinstance(first, dict):
+            raise AIProviderResponseError(f"{self._provider_label} choice entry was not an object.")
+
+        finish_reason = str(first.get("finish_reason", "")).lower()
+        if finish_reason == "content_filter":
+            raise AIProviderResponseError(
+                f"{self._provider_label} blocked the response (finish_reason=content_filter)."
+            )
+
+        content = first.get("message", {}).get("content", "")
         if not isinstance(content, str) or not content.strip():
             raise AIProviderResponseError(
                 f"{self._provider_label} response message contained no text."

@@ -60,26 +60,61 @@ def create_app(orchestrator: AuditOrchestrator | None = None) -> FastAPI:
         request.state.request_id = req_id
         token = request_id_var.set(req_id)
         try:
-            content_length = request.headers.get("content-length")
-            if content_length is not None:
-                try:
-                    if int(content_length) > settings.max_request_size_bytes:
+            if request.method in {"POST", "PUT", "PATCH"}:
+                content_length = request.headers.get("content-length")
+                if content_length is not None:
+                    try:
+                        if int(content_length) > settings.max_request_size_bytes:
+                            return _build_error_response(
+                                status_code=413,
+                                error_code="PAYLOAD_TOO_LARGE",
+                                message=(
+                                    f"Request payload exceeds the maximum allowed size of "
+                                    f"{settings.max_request_size_bytes} bytes."
+                                ),
+                                request_id=req_id,
+                            )
+                    except ValueError:
                         return _build_error_response(
-                            status_code=413,
-                            error_code="PAYLOAD_TOO_LARGE",
-                            message=(
-                                f"Request payload exceeds the maximum allowed size of "
-                                f"{settings.max_request_size_bytes} bytes."
-                            ),
+                            status_code=400,
+                            error_code="BAD_REQUEST",
+                            message="Invalid Content-Length header.",
                             request_id=req_id,
                         )
-                except ValueError:
-                    return _build_error_response(
-                        status_code=400,
-                        error_code="BAD_REQUEST",
-                        message="Invalid Content-Length header.",
-                        request_id=req_id,
-                    )
+                else:
+                    # Guard chunked or Content-Length-less requests against unbounded buffering.
+                    body_chunks: list[bytes] = []
+                    total_bytes = 0
+                    while True:
+                        message = await request.receive()
+                        if message["type"] != "http.request":
+                            break
+                        chunk = message.get("body", b"")
+                        total_bytes += len(chunk)
+                        if total_bytes > settings.max_request_size_bytes:
+                            return _build_error_response(
+                                status_code=413,
+                                error_code="PAYLOAD_TOO_LARGE",
+                                message=(
+                                    f"Request payload exceeds the maximum allowed size of "
+                                    f"{settings.max_request_size_bytes} bytes."
+                                ),
+                                request_id=req_id,
+                            )
+                        body_chunks.append(chunk)
+                        if not message.get("more_body", False):
+                            break
+                    buffered_body = b"".join(body_chunks)
+                    sent = False
+
+                    async def replay_receive():
+                        nonlocal sent
+                        if not sent:
+                            sent = True
+                            return {"type": "http.request", "body": buffered_body, "more_body": False}
+                        return {"type": "http.disconnect"}
+
+                    request._receive = replay_receive
 
             response = await call_next(request)
             response.headers["X-Request-ID"] = req_id

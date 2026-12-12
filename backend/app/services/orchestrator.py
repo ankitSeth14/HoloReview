@@ -88,7 +88,12 @@ class AuditOrchestrator:
             )
 
         try:
-            return self.static_runner(request)
+            result = self.static_runner(request)
+            if not isinstance(result, StaticAnalysisResult):
+                raise TypeError(
+                    f"Expected StaticAnalysisResult, got {type(result).__name__}."
+                )
+            return result
         except Exception as exc:
             logger.warning("Static analysis runner failed: %s", type(exc).__name__)
             return StaticAnalysisResult(

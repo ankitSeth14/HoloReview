@@ -77,3 +77,17 @@ class AIProviderResponseError(AIProviderError):
 
     def __init__(self, message: str) -> None:
         super().__init__(message, error_code="AI_PROVIDER_INVALID_RESPONSE")
+
+
+class AIProviderAuthError(AIProviderError):
+    """Raised when an LLM provider rejects configured credentials (HTTP 401/403)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, error_code="AI_PROVIDER_AUTH_ERROR")
+
+
+class AIProviderRateLimitError(AIProviderError):
+    """Raised when an LLM provider rate-limits a request (HTTP 429)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, error_code="AI_PROVIDER_RATE_LIMIT")

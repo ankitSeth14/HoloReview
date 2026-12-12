@@ -25,6 +25,7 @@ class MockLLMProvider(LLMProvider):
     """Deterministic offline provider that returns schema-valid responses without API calls.
 
     Intended strictly for local development and automated tests (`LLM_PROVIDER=mock`).
+    Never claims deterministic verification or inspection of hidden test suites.
     """
 
     def __init__(
@@ -57,27 +58,42 @@ class MockLLMProvider(LLMProvider):
         schema_json: dict[str, Any],
     ) -> str:
         data = _extract_problem_json(user_prompt)
+        title = str(data.get("title", ""))
         statement = str(data.get("statement", ""))
         constraints = str(data.get("constraints", ""))
         editorial = str(data.get("editorial", "") or "")
         algorithm = str(data.get("intended_algorithm", ""))
         time_c = str(data.get("expected_time_complexity", ""))
+        lower_constraints = constraints.lower()
+        lower_stmt = f"{title} {statement}".lower()
 
         if schema_name == "StatementAuditOutput":
             findings: list[dict[str, Any]] = []
-            if "distinct" in statement.lower() and re.search(r"\b1\s*<=\s*n\b", constraints.lower()):
+            if "distinct" in lower_stmt and re.search(r"\b1\s*<=\s*n\b", lower_constraints):
                 findings.append(
                     {
                         "category": "statement",
                         "severity": "high",
                         "title": "Statement requires distinct elements while constraints permit N = 1",
-                        "evidence": f"Statement mentions distinct elements; constraints include: {constraints[:180]}",
+                        "evidence": f"Statement excerpt: {statement[:180]} | Constraints: {constraints[:180]}",
                         "explanation": "If N = 1 is allowed, a requirement involving two distinct elements is undefined or contradictory.",
                         "recommendation": "Clarify whether N >= 2 or explicitly define the expected output for N = 1.",
                         "confidence": 0.72,
                     }
                 )
-            if "multiple" not in statement.lower() and "tie" not in statement.lower():
+            if "subarray" in lower_stmt and "non-empty" in lower_stmt and "all negative" not in lower_stmt:
+                findings.append(
+                    {
+                        "category": "statement",
+                        "severity": "low",
+                        "title": "Confirm non-empty subarray behavior on all-negative inputs is clear",
+                        "evidence": f"Statement excerpt: {statement[:220]}",
+                        "explanation": "Mock review: solvers often confuse maximum non-empty subarray sum with allowing an empty subarray (answer 0) when all values are negative.",
+                        "recommendation": "Keep 'non-empty' emphasized and consider illustrating an all-negative case in the statement or samples.",
+                        "confidence": 0.55,
+                    }
+                )
+            if "multiple" not in lower_stmt and "tie" not in lower_stmt:
                 findings.append(
                     {
                         "category": "statement",
@@ -100,12 +116,16 @@ class MockLLMProvider(LLMProvider):
                         "severity": "medium",
                         "title": "Editorial appears brief and omits correctness justification",
                         "evidence": f"Editorial excerpt: {editorial[:180]}",
-                        "explanation": "The editorial states the high-level procedure without justifying why it handles all edge cases or why the complexity satisfies the limits.",
+                        "explanation": "The editorial states the high-level procedure without justifying why it handles all edge cases or why the proof holds.",
                         "recommendation": "Expand the editorial with a correctness sketch, edge-case handling, and explicit time/space complexity derivation.",
                         "confidence": 0.65,
                     }
                 )
-            if ("n^2" in time_c.lower() or "brute force" in algorithm.lower()) and "complexity" not in editorial.lower():
+            if (
+                "n^2" in time_c.lower()
+                or "n²" in time_c.lower()
+                or "brute force" in algorithm.lower()
+            ) and "complexity" not in editorial.lower():
                 findings.append(
                     {
                         "category": "editorial",
@@ -121,23 +141,27 @@ class MockLLMProvider(LLMProvider):
 
         if schema_name == "DifficultyCalibrationOutput":
             tags = ["implementation"]
-            lowered = f"{statement} {algorithm} {time_c}".lower()
-            if "product" in lowered or "greedy" in lowered or "max" in lowered:
+            lowered = f"{title} {statement} {algorithm} {time_c}".lower()
+            if "subarray" in lowered or "kadane" in lowered:
+                tags.append("dynamic programming")
+                tags.append("prefix sums")
+            elif "product" in lowered or "greedy" in lowered or "max" in lowered:
                 tags.append("greedy")
             if "sort" in lowered:
                 tags.append("sorting")
             if "10^9" in constraints or "overflow" in lowered:
                 tags.append("integer arithmetic")
             if "dp" in lowered or "dynamic programming" in lowered:
-                tags.append("dynamic programming")
+                if "dynamic programming" not in tags:
+                    tags.append("dynamic programming")
             if "graph" in lowered or "tree" in lowered:
                 tags.append("graphs")
 
             band = "easy"
             rating_range = "800-1100"
             if "dynamic programming" in tags or "graphs" in tags:
-                band = "medium"
-                rating_range = "1200-1600"
+                band = "easy" if "subarray" in lowered else "medium"
+                rating_range = "900-1200" if "subarray" in lowered else "1200-1600"
 
             return json.dumps(
                 {
@@ -147,34 +171,57 @@ class MockLLMProvider(LLMProvider):
                     "prerequisite_tags": tags[:6],
                     "rationale": (
                         "Mock estimate (not an official Codeforces or AtCoder rating): "
-                        f"based on the declared complexity ({time_c or 'unspecified'}) and "
-                        f"intended approach, the task appears to involve {', '.join(tags[:4])} "
-                        "with low-to-moderate reasoning and implementation complexity."
+                        f"based on the declared complexity ({time_c or 'unspecified'}), "
+                        f"constraints, and intended approach, the problem involves {', '.join(tags[:4])} "
+                        "with low-to-moderate reasoning and implementation complexity. "
+                        "Re-run with a live configured LLM for deeper calibration."
                     ),
                 }
             )
 
         if schema_name == "EdgeCaseAnalysisOutput":
-            cases = [
-                {
-                    "title": "Minimum allowed input size",
-                    "input_example": "1\n0",
-                    "expected_issue": "Tests lower-bound handling when input size is at its minimum permitted value.",
-                },
-                {
-                    "title": "Duplicate and zero values",
-                    "input_example": "4\n0 0 0 0",
-                    "expected_issue": "Exposes strict-inequality bugs, division-by-zero risks, or wrong initial sentinel values.",
-                },
-            ]
-            if "-" in constraints:
+            min_n_is_two = bool(re.search(r"\b2\s*<=\s*n\b", lower_constraints))
+            if min_n_is_two:
+                cases = [
+                    {
+                        "title": "Minimum allowed input size (N = 2)",
+                        "input_example": "2\n-5 3",
+                        "expected_issue": "Potential boundary case (unverified against setter tests): exposes off-by-one loops or wrong initialization when only two elements exist.",
+                    }
+                ]
+            else:
+                cases = [
+                    {
+                        "title": "Single-element input (N = 1)",
+                        "input_example": "1\n-5",
+                        "expected_issue": "Potential boundary case (unverified against setter tests): exposes initialization to 0 or assumptions requiring two elements.",
+                    }
+                ]
+
+            if "subarray" in lower_stmt and "-" in constraints:
+                cases.append(
+                    {
+                        "title": "All-negative array for non-empty subarray",
+                        "input_example": "4\n-10 -3 -7 -20",
+                        "expected_issue": "Potential bug (unverified against setter tests): solutions that reset running sum or best answer to 0 wrongly output 0 instead of -3.",
+                    }
+                )
+            elif "-" in constraints:
                 cases.append(
                     {
                         "title": "Extreme negative values",
                         "input_example": "3\n-1000000000 -1000000000 5",
-                        "expected_issue": "Exposes solutions that ignore negative-times-negative products or initialize the answer to 0.",
+                        "expected_issue": "Potential bug (unverified against setter tests): exposes solutions that ignore negative-times-negative products or initialize the answer to 0.",
                     }
                 )
+
+            cases.append(
+                {
+                    "title": "Duplicate and zero values",
+                    "input_example": "4\n0 0 0 0",
+                    "expected_issue": "Potential bug (unverified against setter tests): exposes strict-inequality bugs or wrong initial sentinel values.",
+                }
+            )
             return json.dumps({"edge_cases": cases})
 
         return json.dumps({})

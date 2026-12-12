@@ -13,6 +13,10 @@ T = TypeVar("T", bound=BaseModel)
 _CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
 
 
+def _reject_non_finite_constant(value: str) -> Any:
+    raise AIProviderResponseError(f"Model returned non-standard JSON constant: {value}.")
+
+
 def extract_json_payload(raw_text: str, *, max_bytes: int = 131_072) -> Any:
     """Parse a JSON value from an LLM text response safely and strictly."""
     if not isinstance(raw_text, str):
@@ -33,7 +37,7 @@ def extract_json_payload(raw_text: str, *, max_bytes: int = 131_072) -> Any:
         cleaned = fence_match.group(1).strip()
 
     try:
-        return json.loads(cleaned)
+        return json.loads(cleaned, parse_constant=_reject_non_finite_constant)
     except json.JSONDecodeError as exc:
         # Attempt a strict extraction of the outermost JSON object if the model added prose.
         start = cleaned.find("{")
@@ -41,7 +45,7 @@ def extract_json_payload(raw_text: str, *, max_bytes: int = 131_072) -> Any:
         if start != -1 and end > start:
             candidate = cleaned[start : end + 1]
             try:
-                return json.loads(candidate)
+                return json.loads(candidate, parse_constant=_reject_non_finite_constant)
             except json.JSONDecodeError:
                 pass
         raise AIProviderResponseError(f"Model returned invalid JSON: {exc.msg}.") from exc

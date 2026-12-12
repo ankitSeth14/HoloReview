@@ -203,3 +203,98 @@ def test_oversized_payload_returns_413_error_response() -> None:
     )
     assert response.status_code == 413
     assert response.json()["error_code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_jaccard_dedup_keeps_distinct_specific_findings() -> None:
+    from app.services.aggregator import merge_and_normalize_findings
+
+    static_f = [
+        Finding(
+            id="s1",
+            category="statement",
+            severity="high",
+            title="Missing bound",
+            evidence="constraints",
+            explanation="Short static title.",
+            recommendation="Add bound.",
+            source="static",
+            confidence=1.0,
+            verification_status="verified_deterministic",
+        )
+    ]
+    ai_f = [
+        Finding(
+            id="a1",
+            category="statement",
+            severity="medium",
+            title="Missing bound for negative array indices in editorial",
+            evidence="editorial",
+            explanation="Distinct specific finding.",
+            recommendation="Specify index range.",
+            source="ai",
+            confidence=0.7,
+            verification_status="ai_suggested",
+        )
+    ]
+    merged = merge_and_normalize_findings(static_f, ai_f)
+    assert len(merged) == 2
+
+
+def test_invalid_static_runner_return_type_fails_gracefully() -> None:
+    orchestrator = AuditOrchestrator(
+        ai_coordinator=AIReviewCoordinator(provider=MockLLMProvider()),
+        static_runner=lambda _p: {"not": "a StaticAnalysisResult"},  # type: ignore[arg-type,return-value]
+    )
+    client = TestClient(create_app(orchestrator=orchestrator))
+    response = client.post("/api/audit", json=_load_example_payload())
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "partial"
+    assert body["verification_metadata"]["static_engine_status"] == "failed"
+    assert body["verification_metadata"]["ai_engine_status"] == "completed"
+
+
+def test_maximum_subarray_sum_demo_problem_end_to_end() -> None:
+    payload = {
+        "title": "Maximum Subarray Sum",
+        "statement": (
+            "Given an array of N integers, find the maximum possible sum of a "
+            "non-empty contiguous subarray."
+        ),
+        "input_format": "First line contains N. Second line contains N integers A_i.",
+        "output_format": "Output a single integer — the maximum subarray sum.",
+        "constraints": "1 <= N <= 200000\n-10^9 <= A_i <= 10^9",
+        "samples": [
+            {
+                "input": "5\n-2 1 -3 4 -1",
+                "output": "99",  # Intentionally incorrect sample output
+            }
+        ],
+        "intended_algorithm": "Brute force checking all pairs (l, r) and summing A[l..r].",
+        "expected_time_complexity": "O(N^2)",
+        "expected_space_complexity": "O(N)",
+        "reference_implementation": (
+            "int best = 0;\n"
+            "for (int i = 0; i < n; i++) {\n"
+            "  int sum = 0;\n"
+            "  for (int j = i; j < n; j++) { sum += a[j]; best = max(best, sum); }\n"
+            "}"
+        ),
+        "editorial": "Check all subarrays and take the max sum.",
+        "time_limit_seconds": 1.0,
+        "memory_limit_mb": 256,
+    }
+    client = TestClient(create_app())
+    response = client.post("/api/audit", json=payload)
+    assert response.status_code == 200
+    body = response.json()
+
+    # Static stub is currently skipped, so overall audit MUST be honest partial.
+    assert body["status"] == "partial"
+    assert body["verification_metadata"]["static_engine_status"] == "skipped"
+    assert body["verification_metadata"]["ai_engine_status"] == "completed"
+    assert body["difficulty"] is not None
+    assert "not an official" in body["difficulty"]["rationale"].lower()
+    assert any("all-negative" in c["title"].lower() for c in body["edge_cases"])
+    assert all(f["source"] == "ai" for f in body["findings"])
+    assert all(f["verification_status"] == "ai_suggested" for f in body["findings"])

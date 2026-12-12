@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.ai.providers.json_utils import validate_structured_response
 from app.core.exceptions import (
     AIProviderError,
+    AIProviderNotConfiguredError,
     AIProviderResponseError,
     AIProviderTimeoutError,
 )
@@ -73,6 +74,11 @@ class LLMProvider(ABC):
         Retries up to `max_retries` times ONLY for malformed or schema-invalid outputs,
         not for missing credentials, timeouts, or provider outages.
         """
+        if not self.is_configured:
+            raise AIProviderNotConfiguredError(
+                f"LLM provider '{self.provider_name}' is not configured."
+            )
+
         retries = self.max_retries if max_retries is None else max_retries
         name = schema_name or response_schema.__name__
         schema_json = response_schema.model_json_schema()
