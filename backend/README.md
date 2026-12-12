@@ -1,8 +1,44 @@
-# HOLOREVIEW Backend — AI Intelligence & Orchestration (Arya)
+# HOLOREVIEW — Integrated CP Problem Design, Difficulty Calibration and Editorial Auditor
 
-This backend implements Arya's assigned module on branch `feat/ai-backend`, strictly following `docs/api/API_CONTRACT.md` and the protected Pydantic schemas in `backend/app/schemas/`.
+## Problem Statement
 
-## Implemented Architecture
+Build an advanced quality-assurance and evaluation platform for competitive programming problem setters, reviewers, and organisers.
+
+The proposed system analyses a problem throughout its pre-publication review process, examining its statement, intended algorithm, constraints, sample cases, reference solution, editorial, and test-generation information.
+
+Unlike basic grammar or formatting checkers, the platform evaluates the technical consistency and overall quality of a problem. It identifies ambiguity, missing definitions, inconsistent notation, incomplete explanations, insufficient edge-case coverage, and discrepancies between the intended solution and the supplied constraints.
+
+Additionally, it estimates the problem's expected difficulty by analysing the algorithms and concepts involved, reasoning complexity, implementation requirements, and structural similarities with known problem types.
+
+The system connects these independent checks into a unified review process, identifying conflicts between the proposed difficulty, intended solution, constraints, examples, and editorial. Its ultimate objective is to help problem setters publish technically sound, appropriately calibrated, and thoroughly reviewed competitive programming problems.
+
+### Expected Capabilities
+- **Difficulty estimation:** Estimate a difficulty range by evaluating required concepts, algorithmic reasoning, and implementation complexity.
+- **Difficulty justification:** Explain the factors contributing to the estimated difficulty rather than producing an unsupported rating.
+- **Statement consistency analysis:** Detect ambiguous wording, undefined variables, missing conditions, and inconsistent notation.
+- **Sample validation:** Check whether sample inputs, outputs, and explanations agree with the problem statement and intended solution.
+- **Constraint and complexity verification:** Evaluate whether the stated constraints support the intended algorithmic complexity.
+- **Editorial verification:** Identify missing proof steps, unjustified assumptions, and incomplete or inconsistent complexity analysis.
+- **Edge-case identification:** Flag missing boundary conditions and cases that may expose weaknesses in the intended approach.
+- **Test coverage auditing:** Examine supplied test-generation information and identify insufficient or weak test coverage.
+- **Unintended solution-path detection:** Identify possible alternative interpretations or unintended approaches arising from weaknesses in the problem design.
+- **Unified review reporting:** Generate an actionable report containing identified issues, their severity, supporting evidence, and recommended corrections.
+
+---
+
+## Team & Module Ownership
+
+| Team Member | Ownership | What Was Built |
+| --- | --- | --- |
+| **Arya** | AI Intelligence & Backend Orchestration | FastAPI application, shared Pydantic schemas, LLM provider layer (Mock, Gemini, OpenAI), concurrent AI specialist reviewers, finding aggregator, and unified audit API. |
+| **Ankit** | Deterministic Static Analysis & Tests | Isolated rule engine (`run_static_checks`) for constraint parsing, operation-count/complexity feasibility, 32-bit integer overflow risk, sample validation, and unit tests. |
+| **Aritri** | Frontend & User Experience | Responsive React + TypeScript + Vite + Tailwind CSS SPA (Dashboard, structured New Audit form with seeded flawed example, unified Results report with static/AI attribution, and JSON/Markdown/Print export), deployed on Vercel. |
+
+---
+
+## Backend Architecture (`backend/`)
+
+This backend implements the AI intelligence and orchestration layer, strictly following `docs/api/API_CONTRACT.md` and the protected Pydantic schemas in `backend/app/schemas/`.
 
 - **Core (`backend/app/core/`)**
   - `config.py`: Pydantic-settings environment configuration (`LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL`, `LLM_BASE_URL`, `LLM_TIMEOUT_SECONDS`, `LLM_MAX_RESPONSE_BYTES`, `LLM_MAX_RETRIES`, `LLM_TEMPERATURE`, `ALLOWED_ORIGINS`, `MAX_REQUEST_SIZE_BYTES`).
@@ -34,21 +70,13 @@ This backend implements Arya's assigned module on branch `feat/ai-backend`, stri
   - `GET /api/audit/{audit_id}` (returns `404 ErrorResponse` when missing)
   - Middleware adds `X-Request-ID` and enforces `MAX_REQUEST_SIZE_BYTES` (`413`).
 
+---
+
 ## Local Setup & Execution
 
+### Backend
 ```bash
 cd backend
 cp .env.example .env
 # Edit .env to set LLM_PROVIDER=mock (offline) or gemini/openai with LLM_API_KEY
 uvicorn app.main:app --reload --port 8000
-```
-
-## Running Automated Tests
-
-```bash
-cd backend
-python3 -m pytest -v
-```
-
-> **Note:** Automated tests use deterministic mock/stub providers and do not call external paid LLM APIs.
-> Live provider adapters (`gemini`, `openai`) require valid credentials in `.env` and have not been exercised against live APIs in this environment.
