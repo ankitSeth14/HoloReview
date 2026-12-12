@@ -289,12 +289,33 @@ def test_maximum_subarray_sum_demo_problem_end_to_end() -> None:
     assert response.status_code == 200
     body = response.json()
 
-    # Static stub is currently skipped, so overall audit MUST be honest partial.
-    assert body["status"] == "partial"
-    assert body["verification_metadata"]["static_engine_status"] == "skipped"
+    # Both static analysis and AI review engines are now integrated and complete.
+    assert body["status"] == "completed"
+    assert body["verification_metadata"]["static_engine_status"] == "completed"
     assert body["verification_metadata"]["ai_engine_status"] == "completed"
+    assert body["complexity_assessment"]["verdict"] == "likely_tle"
     assert body["difficulty"] is not None
     assert "not an official" in body["difficulty"]["rationale"].lower()
     assert any("all-negative" in c["title"].lower() for c in body["edge_cases"])
-    assert all(f["source"] == "ai" for f in body["findings"])
-    assert all(f["verification_status"] == "ai_suggested" for f in body["findings"])
+
+    static_findings = [f for f in body["findings"] if f["source"] == "static"]
+    ai_findings = [f for f in body["findings"] if f["source"] == "ai"]
+    assert len(static_findings) >= 2
+    assert len(ai_findings) >= 1
+    assert any(
+        f["category"] == "complexity" and f["severity"] == "critical"
+        for f in static_findings
+    )
+    assert any(
+        f["category"] == "overflow" and f["severity"] == "high"
+        for f in static_findings
+    )
+    assert all(
+        f["verification_status"] == "verified_deterministic" for f in static_findings
+    )
+    assert all(f["verification_status"] == "ai_suggested" for f in ai_findings)
+    assert body["summary"]["total_findings"] == len(body["findings"])
+    assert body["summary"]["counts_by_source"] == {
+        "static": len(static_findings),
+        "ai": len(ai_findings),
+    }

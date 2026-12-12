@@ -15,6 +15,7 @@ from typing import Any
 
 from app.ai.providers.base import LLMProvider
 from app.ai.providers.factory import create_llm_provider
+from app.ai.quality import apply_finding_quality_guardrails
 from app.ai.specialists import (
     run_difficulty_calibrator,
     run_edge_case_analyst,
@@ -204,6 +205,8 @@ class AIReviewCoordinator:
                 raw_edge_cases.extend(value)
 
         findings = _deduplicate_ai_findings(raw_findings)
+        findings, quality_notes = apply_finding_quality_guardrails(findings, problem)
+        warnings.extend(quality_notes)
         edge_cases = _deduplicate_edge_cases(raw_edge_cases)
 
         if completed_count == 0 and failed_count > 0:

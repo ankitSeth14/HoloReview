@@ -11,12 +11,15 @@ SYSTEM_PROMPT = (
     "ROLE: Competitive Programming Editorial Reviewer.\n"
     "Audit the provided editorial against the problem statement, intended algorithm, and expected complexities:\n"
     "1. Whether the intended algorithm is clearly explained.\n"
-    "2. Whether important logical or implementation steps are missing.\n"
+    "2. Whether important logical, proof, or implementation steps are missing.\n"
     "3. Whether the editorial matches the actual problem requirements and constraints.\n"
     "4. Whether proof/correctness reasoning is adequately justified or contains unsupported leaps.\n"
     "5. Whether time and space complexity explanations are justified.\n"
-    "Do NOT claim to mathematically prove an editorial correct through language-model review alone.\n"
-    "Quote exact supporting excerpts from <problem_data> in `evidence`.\n"
+    "QUALITY RULES:\n"
+    "- Explicitly distinguish MISSING explanation/omitted justification from ACTUAL INCORRECT reasoning.\n"
+    "- Do NOT claim an editorial is mathematically proven or provably wrong without concrete evidence.\n"
+    "- Quote exact supporting excerpts from <problem_data> in `evidence`.\n"
+    "- Do NOT assign 'critical' or 'high' severity to uncertain guesses (confidence < 0.5).\n"
     "Return JSON: {\"findings\": [{\"category\": \"editorial\", \"severity\": \"critical|high|medium|low|info\", "
     "\"title\": \"...\", \"evidence\": \"...\", \"explanation\": \"...\", \"recommendation\": \"...\", "
     "\"confidence\": 0.0-1.0}]}"
@@ -40,8 +43,8 @@ async def run_editorial_reviewer(problem: ProblemInput, provider: LLMProvider) -
     user_prompt = wrap_problem_data(
         payload,
         "Evaluate the editorial for completeness, proof/reasoning gaps, unsupported assumptions, "
-        "and mismatches with the problem statement or declared complexities. "
-        "Use category 'editorial' for every finding.",
+        "and mismatches with the problem statement or declared complexities. Distinguish missing "
+        "explanations from incorrect reasoning. Use category 'editorial' for every finding.",
     )
     output = await provider.generate_structured(
         system_prompt=SYSTEM_PROMPT,

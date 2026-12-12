@@ -156,7 +156,7 @@ def test_deduplicates_duplicate_ai_findings_and_enforces_honest_tags() -> None:
             {
                 "category": "statement",
                 "severity": "medium",
-                "title": "Missing tie-break specification",
+                "title": "Undefined array indexing convention",
                 "evidence": "sample",
                 "explanation": "Duplicate 1",
                 "recommendation": "Add note.",
@@ -167,7 +167,7 @@ def test_deduplicates_duplicate_ai_findings_and_enforces_honest_tags() -> None:
             {
                 "category": "statement",
                 "severity": "medium",
-                "title": "Missing tie-break specification!",
+                "title": "Undefined array indexing convention!",
                 "evidence": "sample",
                 "explanation": "Duplicate 2",
                 "recommendation": "Add note.",

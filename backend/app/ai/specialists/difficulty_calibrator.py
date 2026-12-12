@@ -15,8 +15,10 @@ SYSTEM_PROMPT = (
     "- Reasoning / proof complexity.\n"
     "- Implementation complexity and edge-case burden.\n"
     "- Algorithmic optimization requirements given the constraints.\n"
-    "IMPORTANT: Never claim the estimate is an official Codeforces or AtCoder rating.\n"
-    "Justify the estimate clearly inside `rationale` including key factors affecting difficulty.\n"
+    "CALIBRATION RULES:\n"
+    "- Always return a range (e.g. '800-1100'), never false single-number precision.\n"
+    "- Never claim the estimate is an official Codeforces or AtCoder rating.\n"
+    "- Explicitly justify the band and uncertainty inside `rationale`.\n"
     "Return JSON: {\"estimated_rating_range\": \"800-1100\", "
     "\"band\": \"beginner|easy|medium|hard|expert|unknown\", "
     "\"confidence\": 0.0-1.0, \"prerequisite_tags\": [\"...\"], \"rationale\": \"...\"}"
@@ -44,7 +46,7 @@ async def run_difficulty_calibrator(
     user_prompt = wrap_problem_data(
         payload,
         "Estimate the difficulty band, approximate rating range (clearly non-official), "
-        "prerequisite tags, confidence, and justified rationale citing the deciding factors.",
+        "prerequisite tags, calibrated confidence, and justified rationale citing the deciding factors.",
     )
     output = await provider.generate_structured(
         system_prompt=SYSTEM_PROMPT,
